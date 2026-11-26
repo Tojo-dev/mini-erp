@@ -523,3 +523,92 @@ def test_api_refuser_paiement_superieur_au_solde(client, db_session):
     assert resultat["statut"] == "EMISE"
     assert resultat["solde_du"] == "6000.00"
     assert resultat["paiements"] == []
+
+
+def test_api_refuser_paiement_nul_ou_negatif(client, db_session):
+    facture = creer_facture_emise_pour_test_api(client, db_session)
+
+    for montant in ("0.00", "-100.00"):
+        reponse = client.post(
+            f"/api/v1/factures/{facture.id}/paiements",
+            json={
+                "montant": montant,
+                "mode_paiement": "VIREMENT",
+            },
+        )
+
+        assert reponse.status_code == 422, reponse.text
+
+    reponse_facture = client.get(
+        f"/api/v1/factures/{facture.id}"
+    )
+
+    assert reponse_facture.status_code == 200
+    resultat = reponse_facture.json()
+
+    assert resultat["statut"] == "EMISE"
+    assert resultat["solde_du"] == "6000.00"
+    assert resultat["paiements"] == []
+
+
+def test_api_refuser_paiement_sur_facture_inexistante(client):
+    reponse = client.post(
+        "/api/v1/factures/999999/paiements",
+        json={
+            "montant": "1000.00",
+            "mode_paiement": "VIREMENT",
+        },
+    )
+
+    assert reponse.status_code == 404, reponse.text
+
+
+
+def test_api_paiements_successifs_regler_facture(
+    client, db_session
+):
+    facture = creer_facture_emise_pour_test_api(
+        client, db_session
+    )
+
+    url = f"/api/v1/factures/{facture.id}/paiements"
+
+    premier_paiement = client.post(
+        url,
+        json={
+            "montant": "2000.00",
+            "mode_paiement": "VIREMENT",
+        },
+    )
+
+    assert premier_paiement.status_code == 201, premier_paiement.text
+
+    reponse = client.get(
+        f"/api/v1/factures/{facture.id}"
+    )
+    assert reponse.status_code == 200
+    resultat = reponse.json()
+
+    assert resultat["statut"] == "PARTIELLEMENT_PAYEE"
+    assert resultat["solde_du"] == "4000.00"
+    assert len(resultat["paiements"]) == 1
+
+    second_paiement = client.post(
+        url,
+        json={
+            "montant": "4000.00",
+            "mode_paiement": "VIREMENT",
+        },
+    )
+
+    assert second_paiement.status_code == 201, second_paiement.text
+
+    reponse = client.get(
+        f"/api/v1/factures/{facture.id}"
+    )
+    assert reponse.status_code == 200
+    resultat = reponse.json()
+
+    assert resultat["statut"] == "PAYEE"
+    assert resultat["solde_du"] == "0.00"
+    assert len(resultat["paiements"]) == 2
