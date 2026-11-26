@@ -1,7 +1,11 @@
+from decimal import Decimal
 
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.schemas.facture import FactureCreate
+from app.services.facture_service import creer_facture_acompte
+from tests.test_facture_service import creer_devis_accepte
 
 
 client = TestClient(app)
@@ -22,6 +26,7 @@ def test_health_check():
 
     assert reponse.status_code == 200
     assert reponse.json() == {"status": "ok"}
+
 
 def test_lister_clients(client):
     reponse = client.get("/api/v1/clients")
@@ -440,3 +445,81 @@ def test_telecharger_pdf_devis_inexistant(client):
     reponse = client.get("/api/v1/devis/999999/pdf")
 
     assert reponse.status_code == 404
+
+
+def creer_facture_emise_pour_test_api(client, db_session):
+    """Crée une facture émise de 6 000 Ar TTC pour les tests API."""
+    devis = creer_devis_accepte(client)
+
+    donnees = FactureCreate(
+        devis_id=devis["id"],
+        type="ACOMPTE",
+        taux_tva=Decimal("20"),
+        mode_acompte="POURCENTAGE",
+        valeur_acompte=Decimal("25"),
+    )
+
+    facture = creer_facture_acompte(db_session, donnees)
+    facture.statut = "EMISE"
+    db_session.commit()
+    db_session.refresh(facture)
+
+    return facture
+
+
+def test_api_enregistrer_paiement_partiel(client, db_session):
+    facture = creer_facture_emise_pour_test_api(client, db_session)
+
+    reponse = client.post(
+        f"/api/v1/factures/{facture.id}/paiements",
+        json={
+            "montant": "2000.00",
+            "mode_paiement": "VIREMENT",
+            "reference_paiement": "VIR-TEST-001",
+        },
+    )
+
+    assert reponse.status_code == 201, reponse.text
+    paiement = reponse.json()
+
+    assert paiement["facture_id"] == facture.id
+    assert paiement["montant"] == "2000.00"
+    assert paiement["mode_paiement"] == "VIREMENT"
+    assert paiement["reference_paiement"] == "VIR-TEST-001"
+
+    reponse_facture = client.get(
+        f"/api/v1/factures/{facture.id}"
+    )
+
+    assert reponse_facture.status_code == 200
+    resultat = reponse_facture.json()
+
+    assert resultat["statut"] == "PARTIELLEMENT_PAYEE"
+    assert resultat["solde_du"] == "4000.00"
+    assert len(resultat["paiements"]) == 1
+
+
+def test_api_refuser_paiement_superieur_au_solde(client, db_session):
+    facture = creer_facture_emise_pour_test_api(client, db_session)
+
+    reponse = client.post(
+        f"/api/v1/factures/{facture.id}/paiements",
+        json={
+            "montant": "6000.01",
+            "mode_paiement": "VIREMENT",
+        },
+    )
+
+    assert reponse.status_code == 400, reponse.text
+    assert "dépasse le solde" in reponse.json()["detail"]
+
+    reponse_facture = client.get(
+        f"/api/v1/factures/{facture.id}"
+    )
+
+    assert reponse_facture.status_code == 200
+    resultat = reponse_facture.json()
+
+    assert resultat["statut"] == "EMISE"
+    assert resultat["solde_du"] == "6000.00"
+    assert resultat["paiements"] == []
