@@ -676,3 +676,25 @@ def test_api_refuser_paiement_sur_facture_deja_payee(
 
     assert resultat["statut"] == "PAYEE"
     assert resultat["paiements"] == []
+
+
+def test_telecharger_pdf_facture(client, db_session):
+    facture = creer_facture_emise_pour_test_api(client, db_session)
+
+    reponse = client.get(
+        f"/api/v1/factures/{facture.id}/pdf"
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.headers["content-type"] == "application/pdf"
+    assert reponse.content.startswith(b"%PDF-")
+    assert len(reponse.content) > 100
+    assert f"facture_{facture.numero}.pdf" in (
+        reponse.headers["content-disposition"]
+    )
+
+
+def test_telecharger_pdf_facture_inexistante(client):
+    reponse = client.get("/api/v1/factures/999999/pdf")
+
+    assert reponse.status_code == 404

@@ -1,17 +1,20 @@
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.api.v1.services import obtenir_db
+from app.models.client import Client
 from app.schemas.facture import FactureCreate, FactureRead
 from app.schemas.paiement import PaiementCreate, PaiementRead
-from app.services.paiement_service import enregistrer_paiement
 from app.services.facture_service import (
     creer_facture_acompte,
     emettre_facture,
     lister_factures,
     obtenir_facture_par_id,
 )
+from app.services.paiement_service import enregistrer_paiement
+from app.services.pdf_service import generer_pdf_facture
 
 
 router = APIRouter(
@@ -122,3 +125,40 @@ def enregistrer_un_paiement(
             status_code=code_http,
             detail=message,
         ) from erreur
+
+
+@router.get("/{facture_id}/pdf")
+def telecharger_pdf_facture(
+    facture_id: int,
+    db: Session = Depends(obtenir_db),
+):
+    facture = obtenir_facture_par_id(db, facture_id)
+
+    if facture is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=(
+                f"La facture avec l'identifiant {facture_id} "
+                "est introuvable."
+            ),
+        )
+
+    client = db.get(Client, facture.client_id)
+
+    if client is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Le client associé à cette facture n'existe pas.",
+        )
+
+    contenu_pdf = generer_pdf_facture(facture, client)
+
+    return Response(
+        content=contenu_pdf,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="facture_{facture.numero}.pdf"'
+            )
+        },
+    )
