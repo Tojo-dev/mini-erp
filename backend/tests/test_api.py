@@ -612,3 +612,35 @@ def test_api_paiements_successifs_regler_facture(
     assert resultat["statut"] == "PAYEE"
     assert resultat["solde_du"] == "0.00"
     assert len(resultat["paiements"]) == 2
+
+
+def test_api_refuser_paiement_sur_facture_annulee(
+    client, db_session
+):
+    facture = creer_facture_emise_pour_test_api(
+        client, db_session
+    )
+
+    facture.statut = "ANNULEE"
+    db_session.commit()
+
+    reponse = client.post(
+        f"/api/v1/factures/{facture.id}/paiements",
+        json={
+            "montant": "1000.00",
+            "mode_paiement": "VIREMENT",
+        },
+    )
+
+    assert reponse.status_code == 400, reponse.text
+    assert "annulée" in reponse.json()["detail"].lower()
+
+    reponse_facture = client.get(
+        f"/api/v1/factures/{facture.id}"
+    )
+
+    assert reponse_facture.status_code == 200
+    resultat = reponse_facture.json()
+
+    assert resultat["statut"] == "ANNULEE"
+    assert resultat["paiements"] == []
